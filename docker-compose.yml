@@ -1,0 +1,34 @@
+# Ship. The dashboard is published on 127.0.0.1 only: reach it with an SSH tunnel, or give it a domain
+# in Settings so the built-in proxy serves it over HTTPS.
+services:
+  rdeploy:
+    build: .
+    image: radixyn/deploy:0.1.0
+    container_name: rdeploy
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8800:8800"
+    environment:
+      RDEPLOY_LOCAL_ONLY: "1"
+      RDEPLOY_STACKS_DIR: /var/lib/rdeploy-stacks
+    env_file:
+      - path: ./.env
+        required: false
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - rdeploy-data:/data
+      # Compose projects keep their folder here; the path is the same on the host so their file mounts work
+      - /var/lib/rdeploy-stacks:/var/lib/rdeploy-stacks
+    networks: [rdeploy]
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "3" }
+
+volumes:
+  rdeploy-data:
+
+networks:
+  rdeploy:
+    name: rdeploy
+    external: true
