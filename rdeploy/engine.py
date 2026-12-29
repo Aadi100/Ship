@@ -273,10 +273,20 @@ class Engine:
         self.log(dep_id, ("Cancelled. " if status == "cancelled" else "Deploy failed: ") + msg, "err", secrets_)
         self.db.x("UPDATE deployments SET status=?, error=?, finished_at=? WHERE id=?", status, msg[:2000], time.time(), dep_id)
         app = self.db.one("SELECT * FROM apps WHERE id=?", cur["app_id"])
+        if app and jload(app["build"], {}).get("moved_from"):
+            failed_sid = app["server_id"]
+            self._finish_move(app, lambda line, stream="sys": self.log(dep_id, line, stream, secrets_), False)
+            d0 = self.db.one("SELECT container FROM deployments WHERE id=?", dep_id)
+            if d0 and d0["container"]:
+                try:
+                    self.executor(failed_sid).run([self.docker, "rm", "-f", d0["container"]], timeout=60)
+                except Exception:  # noqa: BLE001
+                    pass
+            app = self.db.one("SELECT * FROM apps WHERE id=?", cur["app_id"])
         if self.notifier and app and status == "failed":
             note = " The previous version is still live." if app["current_deploy"] else ""
             self.notifier.emit("deploy.failed", f"Deploy of {app['name']} failed", f"{msg[:600]}{note}\nOpen it in Ship and press the build doctor for a fix.")
-        if app and not app["current_deploy"] and app["kind"] not in STATEFUL:
+        if app and not app["current_deploy"]:
             self.db.x("UPDATE apps SET status='failed', updated_at=? WHERE id=?", time.time(), app["id"])
         elif app and app["status"] == "deploying":
             self.db.x("UPDATE apps SET status='live', updated_at=? WHERE id=?", time.time(), app["id"])
@@ -310,14 +320,22 @@ class Engine:
         stack = None
         compose_mode = self.is_compose(app)
         web = None
-        if compose_mode and dep["rollback_of"]:
-            raise DeployFailed("Compose projects go back by redeploying an earlier commit: set the branch or push a revert.")
+        want_sha = ""
+        prev = None
         if dep["rollback_of"]:
             prev = self.db.one("SELECT image, commit_sha, commit_msg, stack FROM deployments WHERE id=?", dep["rollback_of"])
-            if not prev or not prev["image"]:
-                raise DeployFailed("That deploy has no saved image to roll back to.")
-            if not ex.run([self.docker, "image", "inspect", prev["image"]]).ok:
-                raise DeployFailed("The image of that deploy was cleaned up, so it can't be restored. Redeploy that commit instead.")
+            if not prev:
+                raise DeployFailed("That deploy no longer exists.")
+            image_ok = (not compose_mode and prev["image"] and str(prev["image"]).startswith("rdeploy/")
+                        and ex.run([self.docker, "image", "inspect", prev["image"]]).ok) or \
+                       (not compose_mode and app["kind"] != "git" and prev["image"])
+            if not image_ok:
+                if app["kind"] != "git" or not re.fullmatch(r"[0-9a-f]{7,40}", prev["commit_sha"] or ""):
+                    raise DeployFailed("That deploy has no saved image or commit to go back to.")
+                want_sha = prev["commit_sha"]
+                L(f"Going back to deploy #{dep['rollback_of']} by rebuilding its commit {want_sha[:8]}"
+                  + (" (Compose projects rebuild the saved commit)." if compose_mode else " (its image was cleaned up)."), "sys")
+        if dep["rollback_of"] and not want_sha:
             image = prev["image"]
             self.db.x("UPDATE deployments SET commit_sha=?, commit_msg=?, stack=? WHERE id=?", prev["commit_sha"],
                       prev["commit_msg"], prev["stack"], dep_id)
@@ -325,7 +343,7 @@ class Engine:
         elif app["kind"] == "git":
             sub_ = security.subdir(src.get("subdir", ""))
             work = f"{ex.work_root}/builds/{app['name']}/{dep_id}"
-            self._clone(dep_id, app, src, ex, L, work)
+            self._clone(dep_id, app, src, ex, L, work, want_sha)
             ctx = f"{work}/{sub_}" if sub_ else work
             files = self._files(ex, ctx)
             if (not compose_mode and not build.get("mode") and not build.get("dockerfile_override")
@@ -365,7 +383,8 @@ class Engine:
             app["port"] = stack.port
         container = f"rd-{app['name']}" if app["kind"] in STATEFUL else f"rd-{app['name']}-{dep_id}"
         self.db.x("UPDATE deployments SET container=? WHERE id=?", container, dep_id)
-        old = self.container_of(app) if app["current_deploy"] or app["kind"] in STATEFUL else None
+        old = self.container_of(app) if (app["current_deploy"] or app["kind"] in STATEFUL) and \
+            not jload(app["build"], {}).get("moved_from") else None
         if app["kind"] in STATEFUL:
             L("Replacing the running container (stateful services restart in place; data stays in its volume).", "sys")
             ex.run([self.docker, "stop", "-t", "20", container], timeout=60)
@@ -374,6 +393,52 @@ class Engine:
         self._start_container(dep_id, app, src, image, container, port, ex, L)
         self._wait_healthy(dep_id, app, container, port, ex, L, build)
         self._go_live(dep_id, dep, app, container, old, ex, L, now)
+
+    def move(self, app: dict, server_id: int, user_id=None) -> int:
+        """Moves a stateless app (Git, image or Compose without data) to another server, without downtime for its users
+        once DNS points at the new server. The old copy keeps running until the new one answers."""
+        if app["kind"] in STATEFUL:
+            raise DeployFailed("Databases and other services with data move by backup: back up here, install it on the new "
+                               "server, then restore the backup there.")
+        if int(server_id) == int(app["server_id"]):
+            raise DeployFailed("The app is already on that server.")
+        srv = self.db.one("SELECT * FROM servers WHERE id=?", server_id)
+        if not srv or srv["status"] != "online":
+            raise DeployFailed("That server isn't online. Check it on the Servers page first.")
+        if self.db.one(f"SELECT 1 FROM deployments WHERE app_id=? AND status IN {ACTIVE}", app["id"]):
+            raise DeployFailed("Wait for the running deploy to finish first.")
+        build = jload(app["build"], {})
+        if jload(app["volumes"], []):
+            raise DeployFailed("This app keeps data in volumes. Back them up, then move it, or remove the volumes first.")
+        build["moved_from"] = {"server_id": app["server_id"], "deploy": app["current_deploy"]}
+        self.db.x("UPDATE apps SET server_id=?, build=?, updated_at=? WHERE id=?", int(server_id), json.dumps(build), time.time(), app["id"])
+        return self.queue(app["id"], f"move to {srv['name']}", user_id)
+
+    def _finish_move(self, app: dict, L, ok: bool) -> None:
+        build = jload(self.db.one("SELECT build FROM apps WHERE id=?", app["id"])["build"], {})
+        mv = build.pop("moved_from", None)
+        if not mv:
+            return
+        old_sid = int(mv["server_id"])
+        if not ok:  # the new server couldn't run it: the app stays where it was, still running
+            self.db.x("UPDATE apps SET server_id=?, build=? WHERE id=?", old_sid, json.dumps(build), app["id"])
+            L("The move was cancelled, so the app stays on its old server, where it is still running.", "sys")
+            return
+        self.db.x("UPDATE apps SET build=? WHERE id=?", json.dumps(build), app["id"])
+        try:
+            oex = self.executor(old_sid)
+            if self.is_compose(app):
+                oex.run(self.compose_cmd(app, "down", "--remove-orphans"), timeout=300)
+            else:
+                prev = self.db.one("SELECT container FROM deployments WHERE id=?", mv.get("deploy")) if mv.get("deploy") else None
+                if prev and prev["container"]:
+                    oex.run([self.docker, "stop", "-t", "15", prev["container"]], timeout=60)
+                    oex.run([self.docker, "rm", "-f", prev["container"]], timeout=60)
+            self.sync_proxy(old_sid)
+            L("The copy on the old server was stopped. Point the domain's DNS at the new server's address.", "sys")
+        except Exception as e:  # noqa: BLE001
+            L(f"Couldn't stop the copy on the old server: {str(e)[:200]}. Stop it there by hand.", "sys")
+        self.db.audit(None, "app.moved", app["name"], f"from server {old_sid} to {app['server_id']}")
 
     def _go_live(self, dep_id, dep, app, container, old, ex, L, now):
         """Switches traffic to the new version, then retires the old one."""
@@ -390,13 +455,14 @@ class Engine:
             ex.run([self.docker, "rm", "-f", old], timeout=60)
             L(f"Old version {old} stopped.", "sys")
         self._prune_images(app, ex)
+        self._finish_move(app, L, True)
         L(f"Live in {int(finished - now)}s.", "sys")
         self.db.audit(dep["user_id"], "deploy.live", f"app:{app['name']}", f"deploy #{dep_id}")
         if self.notifier:
             what = (dep.get("commit_msg") or "") if dep.get("commit_msg") else ""
             self.notifier.emit("deploy.live", f"{app['name']} is live", f"Deploy #{dep_id} ({dep['trigger']}) went live in {int(finished - now)}s. {what}".strip())
 
-    def _clone(self, dep_id, app, src, ex, L, work):
+    def _clone(self, dep_id, app, src, ex, L, work, want_sha: str = ""):
         repo = security.repo_url(src.get("repo", ""), self.s.allow_local_repos)
         br = security.branch(src.get("branch") or "main")
         ex.remove(work)
@@ -421,6 +487,16 @@ class Engine:
                 L("Clone failed, trying once more.", "sys")
                 ex.remove(work)
                 time.sleep(3)
+            if rc == 0 and want_sha:
+                head = ex.run(["git", "-C", work, "rev-parse", "HEAD"]).out.strip()
+                if not head.startswith(want_sha):
+                    L(f"Fetching the saved commit {want_sha[:8]}", "sys")
+                    git = ["git", "-C", work] + args[1:]
+                    got = ex.run(git + ["fetch", "--depth", "1", "origin", want_sha], timeout=600).ok
+                    if not got:  # some hosts only serve commits reachable from a branch: fetch the branch history
+                        got = ex.run(git + ["fetch", "--unshallow", "origin", br], timeout=900).ok
+                    if not got or not ex.run(["git", "-C", work, "checkout", "-q", "--detach", want_sha]).ok:
+                        raise DeployFailed(f"Commit {want_sha[:8]} is no longer in the repository, so that version can't be rebuilt.")
         finally:
             if cred_file:
                 ex.remove(cred_file)

@@ -1,4 +1,4 @@
-"""Alerts: tell the owner on WhatsApp (their own Evolution API), Telegram or a webhook when something needs them.
+"""Alerts: tell the owner by email, on WhatsApp (their own Evolution API), Telegram or a webhook when something needs them.
 
 Events: deploy.failed, deploy.live, app.down, app.recovered, backup.failed, disk.full. Sending happens on a background
 thread with a short timeout, so an unreachable alert channel never slows a deploy down.
@@ -10,7 +10,10 @@ import hmac
 import ipaddress
 import json
 import re
+import smtplib
+import ssl
 import threading
+from email.message import EmailMessage
 import time
 import urllib.parse
 import urllib.request
@@ -19,8 +22,18 @@ from . import security
 from .db import jload
 
 EVENTS = {"deploy.failed": "A deploy failed", "deploy.live": "A deploy went live", "app.down": "An app stopped running",
-          "app.recovered": "An app is running again", "backup.failed": "A backup failed", "disk.full": "A server disk is almost full"}
-DEFAULT_EVENTS = ["deploy.failed", "app.down", "app.recovered", "backup.failed", "disk.full"]
+          "app.recovered": "An app is running again", "app.errors": "An app answers with errors",
+          "backup.failed": "A backup failed", "disk.full": "A server disk is almost full"}
+DEFAULT_EVENTS = ["deploy.failed", "app.down", "app.recovered", "app.errors", "backup.failed", "disk.full"]
+EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}")
+
+
+def _public_host(host: str) -> str:
+    host = (host or "").strip().lower()
+    if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,250}", host):
+        raise security.Invalid("Use the mail server's host name, like smtp.gmail.com.")
+    _https_url("https://" + host)  # same private-address rules as every other alert channel
+    return host
 
 
 def _https_url(v: str, allow_internal_rd: bool = False) -> str:
@@ -71,6 +84,27 @@ def clean_config(b: dict, old: dict, box) -> dict:
         if not enc:
             raise security.Invalid("Add the Evolution API key.")
         out["whatsapp"] = {"enabled": True, "base_url": base, "instance": inst, "number": num, "api_key_enc": enc}
+    em = b.get("email") or {}
+    if em.get("enabled"):
+        host = _public_host(em.get("host", ""))
+        try:
+            port = int(em.get("port") or 587)
+        except ValueError:
+            port = 0
+        if port not in (25, 465, 587, 2525):
+            raise security.Invalid("Mail server port is usually 587 (or 465).")
+        user = str(em.get("user") or "").strip()[:200]
+        frm = str(em.get("from_addr") or user).strip()
+        to = [t.strip() for t in str(em.get("to") or "").replace(";", ",").split(",") if t.strip()][:5]
+        if not EMAIL_RE.fullmatch(frm):
+            raise security.Invalid("The From address isn't a valid email address.")
+        if not to or not all(EMAIL_RE.fullmatch(t) for t in to):
+            raise security.Invalid("Send to: one or more email addresses, separated by commas.")
+        pw = (em.get("password") or "").strip()
+        enc = box.enc(pw) if pw else (old.get("email") or {}).get("password_enc")
+        if user and not enc:
+            raise security.Invalid("Add the mail password (for Gmail, an app password).")
+        out["email"] = {"enabled": True, "host": host, "port": port, "user": user, "from_addr": frm, "to": to, "password_enc": enc}
     wh = b.get("webhook") or {}
     if wh.get("enabled"):
         sec = (wh.get("secret") or "").strip()
@@ -81,7 +115,7 @@ def clean_config(b: dict, old: dict, box) -> dict:
 
 def public_config(cfg: dict) -> dict:
     c = json.loads(json.dumps(cfg or {}))
-    for ch, k in (("telegram", "bot_token_enc"), ("whatsapp", "api_key_enc"), ("webhook", "secret_enc")):
+    for ch, k in (("telegram", "bot_token_enc"), ("whatsapp", "api_key_enc"), ("webhook", "secret_enc"), ("email", "password_enc")):
         if ch in c:
             c[ch]["has_secret"] = bool(c[ch].pop(k, None))
     c.setdefault("events", DEFAULT_EVENTS)
@@ -89,9 +123,10 @@ def public_config(cfg: dict) -> dict:
 
 
 class Notifier:
-    def __init__(self, db, box, sender=None):
+    def __init__(self, db, box, sender=None, mailer=None):
         self.db, self.box = db, box
         self.sender = sender or self._post
+        self.mailer = mailer or self._mail
         self.sent: list[dict] = []
 
     def cfg(self) -> dict:
@@ -122,6 +157,34 @@ class Notifier:
             jobs.append(("webhook", wh["url"], body, hdr))
         for name, url, body, hdr in jobs:
             threading.Thread(target=self._safe, args=(event, name, url, body, hdr), daemon=True).start()
+        em = cfg.get("email")
+        if em and em.get("enabled"):
+            threading.Thread(target=self._safe_mail, args=(event, em, title, text), daemon=True).start()
+
+    def _safe_mail(self, event, em, title, text):
+        try:
+            self.mailer(em, f"[Ship] {title}", f"{text}\n\nSent by Ship. Change alerts in Settings > Alerts.")
+            self.sent.append({"event": event, "channel": "email"})
+        except Exception as e:  # noqa: BLE001
+            self.db.audit(None, "alert.failed", "email", security.redact(str(e))[:300])
+
+    def _mail(self, em: dict, subject: str, body: str) -> None:
+        msg = EmailMessage()
+        msg["Subject"], msg["From"], msg["To"] = subject, em["from_addr"], ", ".join(em["to"])
+        msg.set_content(body)
+        ctx = ssl.create_default_context()
+        pw = self.box.dec(em["password_enc"]) if em.get("password_enc") else ""
+        if int(em["port"]) == 465:
+            with smtplib.SMTP_SSL(em["host"], 465, timeout=15, context=ctx) as s:
+                if em.get("user"):
+                    s.login(em["user"], pw)
+                s.send_message(msg)
+        else:
+            with smtplib.SMTP(em["host"], int(em["port"]), timeout=15) as s:
+                s.starttls(context=ctx)  # never send the password in the clear
+                if em.get("user"):
+                    s.login(em["user"], pw)
+                s.send_message(msg)
 
     def _safe(self, event, name, url, body, hdr):
         try:
@@ -145,6 +208,8 @@ class Monitor:
         self.e, self.n = engine, notifier
         self.down: set[str] = set()
         self.disk_warned: dict[int, float] = {}
+        self.fails: dict[str, int] = {}
+        self.erroring: set[str] = set()
 
     def start(self):
         threading.Thread(target=self._loop, daemon=True, name="monitor").start()
@@ -171,7 +236,7 @@ class Monitor:
             by_server.setdefault(a["server_id"], []).append(a)
         for sid, apps in by_server.items():
             ex = self.e.executor(sid)
-            r = ex.run([self.e.docker, "ps", "--filter", "label=rdeploy.managed=app", "--format", "{{.Names}} {{.Status}}"], timeout=30)
+            r = ex.run([self.e.docker, "ps", "--filter", "label=rdeploy.app", "--format", "{{.Names}} {{.Status}}"], timeout=30)
             if not r.ok:
                 continue
             running = {ln.split()[0]: ln for ln in r.out.splitlines() if ln.strip()}
@@ -185,6 +250,25 @@ class Monitor:
                 elif ok and a["name"] in self.down:
                     self.down.discard(a["name"])
                     self.n.emit("app.recovered", f"{a['name']} is back up", "Its container is running again.")
+                if ok and a.get("port") and a["kind"] not in ("service", "database"):
+                    self.check_http(ex, a, cont)
+
+    def check_http(self, ex, a, cont):
+        """Three failed answers in a row (5xx or no answer) count as an app that is failing its visitors."""
+        from . import proxy
+        code = proxy.probe(ex, f"{cont}:{a['port']}", security.health_path(a.get("health_path") or "") or "/", self.e.docker)
+        bad = code is None or code >= 500
+        name = a["name"]
+        self.fails[name] = self.fails.get(name, 0) + 1 if bad else 0
+        if self.fails[name] >= 3 and name not in self.erroring:
+            self.erroring.add(name)
+            what = "doesn't answer" if code is None else f"answers with HTTP {code}"
+            self.e.db.audit(None, "app.errors", name, what)
+            self.n.emit("app.errors", f"{name} is failing its visitors",
+                        f"It {what} for the last 3 minutes, though its container is running. Open Ship > Logs, or ask the AI Doctor.")
+        elif not bad and name in self.erroring:
+            self.erroring.discard(name)
+            self.n.emit("app.recovered", f"{name} answers normally again", f"HTTP {code}.")
 
     def check_disks(self):
         for srv in self.e.db.q("SELECT id, name FROM servers WHERE status='online'"):

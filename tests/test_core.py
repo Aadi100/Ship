@@ -225,3 +225,72 @@ def test_offsite_upload_streams_file():
     assert key == "rd/maindb/maindb-20261223-010000-db.sql.gz"
     body, auth = got["/bkt/rd/maindb/maindb-20261223-010000-db.sql.gz"]
     assert body == b"dump-bytes" * 1000 and auth.startswith("AWS4-HMAC-SHA256 Credential=a/")
+
+
+def test_email_alerts_and_error_monitor():
+    import tempfile
+    import time as _t
+    from rdeploy import db as dbm, notify, proxy
+    d = tempfile.mkdtemp()
+    box = security.Box("", d)
+    store = dbm.DB(f"{d}/t.db")
+    for bad in [{"host": "10.0.0.5", "to": "a@b.co", "from_addr": "a@b.co"}, {"host": "smtp.x.com", "port": 8080, "to": "a@b.co", "from_addr": "a@b.co"},
+                {"host": "smtp.x.com", "to": "not-an-email", "from_addr": "a@b.co"}, {"host": "smtp.x.com", "to": "a@b.co", "user": "u@x.com"}]:
+        try:
+            notify.clean_config({"email": dict(bad, enabled=True)}, {}, box)
+            raise AssertionError(bad)
+        except security.Invalid:
+            pass
+    cfg = notify.clean_config({"events": ["app.errors"], "email": {"enabled": True, "host": "smtp.gmail.com", "port": 587, "user": "me@gmail.com",
+                                                                   "password": "app-pass", "to": "me@gmail.com, ops@example.com"}}, {}, box)
+    assert cfg["email"]["to"] == ["me@gmail.com", "ops@example.com"] and cfg["email"]["from_addr"] == "me@gmail.com"
+    assert "password_enc" not in json.dumps(notify.public_config(cfg))
+    store.set_setting("notify", cfg)
+    mails = []
+    n = notify.Notifier(store, box, sender=lambda *a: None, mailer=lambda em, subj, body: mails.append((em["to"], subj, box.dec(em["password_enc"]))))
+
+    class FakeEngine:
+        docker = "docker"
+        db = store
+
+    m = notify.Monitor(FakeEngine(), n)
+    codes = iter([502, None, 503, 200])
+    real = proxy.probe
+    proxy.probe = lambda *a, **k: next(codes)
+    try:
+        app = {"name": "shop", "port": 3000, "kind": "git", "health_path": "/health"}
+        for _ in range(3):
+            m.check_http(None, app, "rd-shop-1")
+        _t.sleep(0.3)
+        assert len(mails) == 1 and "shop is failing" in mails[0][1] and mails[0][2] == "app-pass"
+        m.check_http(None, app, "rd-shop-1")  # back to 200: recovered (not subscribed, so no mail)
+        assert "shop" not in m.erroring
+    finally:
+        proxy.probe = real
+
+
+def test_more_language_builders():
+    cases = [
+        ({"composer.json": '{"require": {"php": "^8.2", "laravel/framework": "^11"}}', "artisan": "", "public/index.php": "", "package.json": '{"scripts":{"build":"vite build"}}'},
+         "laravel", "PHP 8.2", ["APACHE_DOCUMENT_ROOT=/var/www/html/public", "composer install", "USER www-data"]),
+        ({"index.php": "<?php echo 1;"}, "php", "PHP 8.3", ["Listen 8080", "USER www-data"]),
+        ({"Gemfile": "gem 'rails'", "Gemfile.lock": "", "config/application.rb": "", ".ruby-version": "3.2.4"}, "rails", "Ruby 3.2",
+         ["bin/rails server -b 0.0.0.0", "RAILS_ENV=production", "USER app"]),
+        ({"Gemfile": "gem 'sinatra'", "config.ru": "run App"}, "rack", "Ruby 3.3", ["rackup -o 0.0.0.0"]),
+        ({"Cargo.toml": '[package]\nname = "shop-api"\nversion = "0.1.0"\n', "src/main.rs": ""}, "rust", "shop-api",
+         ["target/release/shop-api", "USER app"]),
+        ({"pom.xml": "<project><properties><java.version>17</java.version></properties><artifactId>spring-boot-starter-web</artifactId></project>"},
+         "spring", "Java 17", ["maven:3-eclipse-temurin-17", "eclipse-temurin:17-jre", "SERVER_PORT=8080"]),
+        ({"build.gradle.kts": "plugins { id(\"org.springframework.boot\") }\njava { toolchain { languageVersion = JavaLanguageVersion.of(21) } }", "gradlew": ""},
+         "spring", "Gradle", ["./gradlew --no-daemon -q bootJar"]),
+        ({"src/Shop/Shop.csproj": "<Project><PropertyGroup><TargetFramework>net9.0</TargetFramework></PropertyGroup></Project>"},
+         "dotnet", ".NET 9", ['dotnet publish "src/Shop/Shop.csproj"', '"Shop.dll"', "aspnet:9.0"]),
+    ]
+    for files, key, label_part, df_parts in cases:
+        st = detect.detect(mk(files))
+        assert st.found and st.key == key and label_part in st.label, (key, st)
+        for part in df_parts:
+            assert part in st.dockerfile, (key, part)
+        assert st.port == 8080
+    st = detect.detect(mk({"Gemfile": "gem 'rake'"}))
+    assert not st.found and st.key == "unknown-ruby"

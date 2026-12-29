@@ -14,6 +14,7 @@ echo "$@" >> "$FAKE_DOCKER_LOG"
 case "$1" in
   inspect) case "$*" in *rdeploy-proxy*) echo running;; *) echo "running 0 0";; esac ;;
   exec) echo "  HTTP/1.1 200 OK" ;;
+  volume) [ "$2" = "inspect" ] && [ -z "$FAKE_VOLUMES_EXIST" ] && exit 1 ;;
 esac
 exit 0
 """

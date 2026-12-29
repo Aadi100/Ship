@@ -34,7 +34,7 @@ html = f"""<!DOCTYPE html>
 <div class="toasts" id="toasts" aria-live="polite"></div>
 <div id="modal-root"></div>
 <script>window.RD_CATALOG = {json.dumps(catalog.public())};</script>
-<script>{(ROOT / "preview/demo.js").read_text().replace("__RD_VERSION__", __version__)}</script>
+<script>{(ROOT / "preview/demo.js").read_text().replace("__RD_VERSION__", __version__).replace("__RD_QR__", json.dumps(__import__("segno").make("otpauth://totp/Ship:demo?secret=JBSWY3DPEHPK3PXPJBSWY3DP&issuer=Ship", error="m").svg_inline(scale=5, border=2, dark="#111111", light="#ffffff")))}</script>
 <script>{(web / "i18n.js").read_text()}</script>
 <script>{(web / "icons.js").read_text()}</script>
 <script>{appjs}</script>
