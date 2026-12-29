@@ -234,7 +234,7 @@ def test_mcp_agent_keys(client):
 def test_install_docker_on_server(client):
     setup_owner(client)
     st = client.app_.state
-    sid = st.db.x("INSERT INTO servers(name,kind,host,port,user,key_enc,status,created_at) VALUES('vps1','ssh','203.0.113.5',22,'root','x','docker-missing',0)")
+    sid = st.db.x("INSERT INTO servers(name,kind,host,port,\"user\",key_enc,status,created_at) VALUES('vps1','ssh','203.0.113.5',22,'root','x','docker-missing',0)")
     assert client.post(f"/api/servers/{sid}/install-docker").status_code == 400  # not connected yet
     st.db.x("UPDATE servers SET host_key='203.0.113.5 ssh-ed25519 AAAA' WHERE id=?", sid)
     from rdeploy.executor import Out

@@ -61,11 +61,14 @@ needs Docker installed (`install.sh` on it, or Docker's official instructions).
 cd radixyn-deploy && git pull   # or unzip the new kit over it
 docker compose up -d --build
 ```
-Your data (apps, secrets, settings) lives in the `rdeploy-data` volume and survives updates.
+Your data lives in two volumes and survives updates: `rdeploy-pg` (the PostgreSQL database: apps, settings, users) and `rdeploy-data` (`secret.key` and work files).
 
 ## Backups of the platform itself
-Back up the `rdeploy-data` volume (it holds the database and `secret.key`). Without `secret.key` stored secrets can't
-be read, so keep a copy somewhere safe:
+Back up the database and `secret.key`. Without `secret.key` stored secrets can't be read, so keep a copy somewhere safe:
+
+```
+docker exec rdeploy-db pg_dump -U ship ship | gzip > ship-db.sql.gz
+```
 
 ```
 docker run --rm -v rdeploy-data:/d -v $PWD:/out alpine tar czf /out/rdeploy-data.tgz -C /d .

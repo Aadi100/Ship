@@ -1,15 +1,36 @@
 # Ship. The dashboard is published on 127.0.0.1 only: reach it with an SSH tunnel, or give it a domain
 # in Settings so the built-in proxy serves it over HTTPS.
 services:
+  db:
+    image: postgres:17-alpine
+    container_name: rdeploy-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ship
+      POSTGRES_DB: ship
+      # Set POSTGRES_PASSWORD in .env. No port is published: only Ship reaches it, over the private network.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - rdeploy-pg:/var/lib/postgresql/data
+    networks: [rdeploy]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ship -d ship"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
   rdeploy:
     build: .
     image: radixyn/deploy:0.1.0
     container_name: rdeploy
     restart: unless-stopped
+    depends_on:
+      db: { condition: service_healthy }
     ports:
       - "127.0.0.1:8800:8800"
     environment:
       RDEPLOY_LOCAL_ONLY: "1"
+      RDEPLOY_DATABASE_URL: postgresql://ship:${POSTGRES_PASSWORD}@db:5432/ship
       RDEPLOY_STACKS_DIR: /var/lib/rdeploy-stacks
     env_file:
       - path: ./.env
@@ -27,6 +48,7 @@ services:
 
 volumes:
   rdeploy-data:
+  rdeploy-pg:
 
 networks:
   rdeploy:

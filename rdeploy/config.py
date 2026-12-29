@@ -25,6 +25,7 @@ def _bool(name: str, default: bool = False) -> bool:
 @dataclass
 class Settings:
     data_dir: Path
+    database_url: str = ""               # postgresql://user:pass@host:5432/dbname
     bind: str = "127.0.0.1"
     port: int = 8800
     public_url: str = ""                 # https://deploy.example.com when the dashboard has its own domain
@@ -47,10 +48,6 @@ class Settings:
     stacks_dir: str = ""                 # compose projects on this server; same path on the host when run in a container
     extra: dict = field(default_factory=dict)
 
-    @property
-    def db_path(self) -> Path:
-        return self.data_dir / "rdeploy.db"
-
 
 def load() -> Settings:
     data = Path(os.environ.get("RDEPLOY_DATA_DIR", str(Path.home() / ".rdeploy"))).expanduser()
@@ -59,6 +56,7 @@ def load() -> Settings:
     pub = os.environ.get("RDEPLOY_PUBLIC_URL", "").rstrip("/")
     return Settings(
         data_dir=data,
+        database_url=os.environ.get("RDEPLOY_DATABASE_URL", os.environ.get("DATABASE_URL", "")),
         bind=os.environ.get("RDEPLOY_BIND", "127.0.0.1"),
         port=int(os.environ.get("RDEPLOY_PORT", "8800")),
         public_url=pub,

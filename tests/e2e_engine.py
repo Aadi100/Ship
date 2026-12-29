@@ -5,7 +5,7 @@ from rdeploy import config, db as dbm, security, engine as eng
 
 d = tempfile.mkdtemp()
 os.environ.update(RDEPLOY_DATA_DIR=d, RDEPLOY_ALLOW_LOCAL_REPOS="1", RDEPLOY_PROXY_HTTP_PORT="18080", RDEPLOY_PROXY_HTTPS_PORT="18443")
-s = config.load(); db = dbm.DB(s.db_path); box = security.Box("", d); e = eng.Engine(db, box, s)
+s = config.load(); db = dbm.DB(s.database_url); box = security.Box("", d); e = eng.Engine(db, box, s)
 sid = e.ensure_local_server()
 pid = db.x("INSERT INTO projects(name,created_at) VALUES('default',?)", time.time())
 repo = sys.argv[1]

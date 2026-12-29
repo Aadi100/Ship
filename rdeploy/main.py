@@ -25,7 +25,7 @@ SESSION_DAYS = 7
 
 def create_app(settings: config.Settings | None = None) -> FastAPI:
     s = settings or config.load()
-    db = DB(s.db_path)
+    db = DB(s.database_url)
     box = security.Box(s.secret_key, s.data_dir)
     eng = Engine(db, box, s)
     eng.recover()
@@ -306,7 +306,7 @@ def create_app(settings: config.Settings | None = None) -> FastAPI:
         user = security.ssh_user(b.get("user") or "root")
         priv, pub = ssh_keygen()
         try:
-            sid = db.x("INSERT INTO servers(name,kind,host,port,user,key_enc,status,created_at) VALUES(?,?,?,?,?,?,?,?)",
+            sid = db.x("INSERT INTO servers(name,kind,host,port,\"user\",key_enc,status,created_at) VALUES(?,?,?,?,?,?,?,?)",
                        nm, "ssh", host, port, user, box.enc(priv), "waiting-for-key", time.time())
         except Exception:  # noqa: BLE001
             raise security.Invalid("A server with that name already exists.") from None

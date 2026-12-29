@@ -19,8 +19,34 @@ exit 0
 """
 
 
+@pytest.fixture(scope="session")
+def pg_admin_url():
+    """A throwaway PostgreSQL server. Set RDEPLOY_TEST_PG_URL to use your own; otherwise an embedded one is started."""
+    url = os.environ.get("RDEPLOY_TEST_PG_URL")
+    if url:
+        yield url
+        return
+    import pixeltable_pgserver
+    srv = pixeltable_pgserver.get_server(tempfile.mkdtemp(), cleanup_mode="delete")
+    yield srv.get_uri()
+    srv.cleanup()
+
+
 @pytest.fixture()
-def client(monkeypatch):
+def test_db_url(pg_admin_url):
+    """A fresh empty database for one test."""
+    import uuid
+    import psycopg
+    from psycopg.conninfo import conninfo_to_dict, make_conninfo
+    name = "t_" + uuid.uuid4().hex[:12]
+    with psycopg.connect(pg_admin_url, autocommit=True) as c:
+        c.execute(f"CREATE DATABASE {name}")
+    return make_conninfo(pg_admin_url, dbname=name)
+
+
+@pytest.fixture()
+def client(monkeypatch, test_db_url):
+    monkeypatch.setenv("RDEPLOY_DATABASE_URL", test_db_url)
     d = tempfile.mkdtemp()
     fake = Path(d) / "docker"
     fake.write_text(FAKE_DOCKER)

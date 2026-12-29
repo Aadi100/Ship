@@ -112,12 +112,12 @@ def test_backup_file_names_are_checked():
         assert not backups.FILE_RE.fullmatch(bad)
 
 
-def test_alerts_config_and_sending():
+def test_alerts_config_and_sending(test_db_url):
     import tempfile
     from rdeploy import db as dbm, notify
     d = tempfile.mkdtemp()
     box = security.Box("", d)
-    store = dbm.DB(f"{d}/t.db")
+    store = dbm.DB(test_db_url)
     for bad in [{"webhook": {"enabled": True, "url": "http://example.com/x"}},
                 {"webhook": {"enabled": True, "url": "https://127.0.0.1/x"}},
                 {"telegram": {"enabled": True, "bot_token": "nope", "chat_id": "1234"}},

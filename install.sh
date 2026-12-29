@@ -21,6 +21,10 @@ fi
 say "Preparing the private network and settings"
 docker network inspect rdeploy >/dev/null 2>&1 || docker network create rdeploy
 [ -f .env ] || cp .env.example .env
+if ! grep -Eq '^POSTGRES_PASSWORD=.+' .env; then
+  pw="$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+  if grep -q '^POSTGRES_PASSWORD=' .env; then sed -i "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$pw/" .env; else echo "POSTGRES_PASSWORD=$pw" >> .env; fi
+fi
 chmod 600 .env
 
 if command -v ufw >/dev/null 2>&1 && ufw status | grep -q "Status: active"; then

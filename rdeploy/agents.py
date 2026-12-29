@@ -51,8 +51,8 @@ class AgentAPI:
     def __init__(self, db, eng, brain, guard_report):
         self.db, self.eng, self.brain, self.guard_report = db, eng, brain, guard_report
         self.calls: dict[int, deque] = defaultdict(deque)
-        db.conn().executescript("""CREATE TABLE IF NOT EXISTS api_keys (id INTEGER PRIMARY KEY, name TEXT NOT NULL, token_hash TEXT UNIQUE NOT NULL,
-            prefix TEXT NOT NULL, scope TEXT NOT NULL, created_by INTEGER, created_at REAL NOT NULL, last_used REAL, expires_at REAL, revoked INTEGER NOT NULL DEFAULT 0);""")
+        db.script("""CREATE TABLE IF NOT EXISTS api_keys (id BIGSERIAL PRIMARY KEY, name TEXT NOT NULL, token_hash TEXT UNIQUE NOT NULL,
+            prefix TEXT NOT NULL, scope TEXT NOT NULL, created_by INTEGER, created_at DOUBLE PRECISION NOT NULL, last_used DOUBLE PRECISION, expires_at DOUBLE PRECISION, revoked INTEGER NOT NULL DEFAULT 0);""")
 
     # ---- keys --------------------------------------------------------------------------------------------------
     def create(self, name: str, scope: str, days: int, user_id: int) -> dict:
