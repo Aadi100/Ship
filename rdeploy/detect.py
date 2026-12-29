@@ -147,6 +147,12 @@ def detect(f: Files) -> Stack:
             notes.append("Its Dockerfile runs as root. Adding a USER line makes the app safer.")
         return Stack("dockerfile", "Your Dockerfile", "docker", _expose(df), None, "Dockerfile", notes=notes)
 
+    # PHP, Ruby, Rust, Java and .NET projects often carry a package.json for their front-end assets, so they come first
+    from . import builders
+    more = builders.detect_more(f, files, Stack)
+    if more is not None:
+        return more
+
     if f.exists("package.json"):
         try:
             pkg = json.loads(f.read("package.json") or "{}")

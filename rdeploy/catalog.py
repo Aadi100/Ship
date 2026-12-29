@@ -1,4 +1,4 @@
-"""One-click apps and databases. Every image here was checked to exist on its registry (Dec 22, 2026).
+"""One-click apps and databases. Every image here was checked to exist on its registry (Dec 22 and Dec 28, 2026).
 
 Databases are never published to the internet by default: apps reach them over the private `rdeploy` network
 at rd-<name>:<port>. Passwords are generated, stored encrypted, and handed to linked apps as variables.
@@ -95,6 +95,43 @@ _t("wordpress", name="WordPress", category="Websites", image="wordpress:6-apache
    requires=[{"template": "mysql", "suffix": "db"}],
    env={"WORDPRESS_DB_HOST": "{dep:db:host}:3306", "WORDPRESS_DB_USER": "{dep:db:MYSQL_USER}",
         "WORDPRESS_DB_PASSWORD": "{dep:db:MYSQL_PASSWORD}", "WORDPRESS_DB_NAME": "{dep:db:MYSQL_DATABASE}"})
+_t("ghost", name="Ghost", category="Websites", image="ghost:5-alpine", port=2368, web=True, memory=768,
+   description="A fast blog and newsletter platform, with its own MySQL.", volumes=[{"name": "content", "path": "/var/lib/ghost/content"}],
+   requires=[{"template": "mysql", "suffix": "db"}],
+   env={"url": "{url}", "database__client": "mysql", "database__connection__host": "{dep:db:host}",
+        "database__connection__user": "{dep:db:MYSQL_USER}", "database__connection__password": "{dep:db:MYSQL_PASSWORD}",
+        "database__connection__database": "{dep:db:MYSQL_DATABASE}"},
+   note="Open your-domain/ghost to create the owner account.")
+_t("umami", name="Umami", category="Analytics", image="umamisoftware/umami:postgresql-latest", port=3000, web=True,
+   description="Simple, private website analytics (a Google Analytics alternative), with its own PostgreSQL.",
+   requires=[{"template": "postgres", "suffix": "db"}], health_path="/api/heartbeat",
+   env={"DATABASE_URL": "{dep:db:url}", "APP_SECRET": "{gen}"},
+   note="Sign in with admin / umami, then change the password right away.")
+_t("listmonk", name="listmonk", category="Messaging", image="listmonk/listmonk:latest", port=9000, web=True, memory=256,
+   description="Newsletters and mailing lists, with its own PostgreSQL.", requires=[{"template": "postgres", "suffix": "db"}],
+   volumes=[{"name": "uploads", "path": "/listmonk/uploads"}],
+   command=["sh", "-c", "./listmonk --install --idempotent --yes --config '' && ./listmonk --upgrade --yes --config '' && exec ./listmonk --config ''"],
+   env={"LISTMONK_app__address": "0.0.0.0:9000", "LISTMONK_db__host": "{dep:db:host}", "LISTMONK_db__port": "5432",
+        "LISTMONK_db__user": "{dep:db:POSTGRES_USER}", "LISTMONK_db__password": "{dep:db:POSTGRES_PASSWORD}",
+        "LISTMONK_db__database": "{dep:db:POSTGRES_DB}", "LISTMONK_db__ssl_mode": "disable",
+        "LISTMONK_ADMIN_USER": "admin", "LISTMONK_ADMIN_PASSWORD": "{gen}", "TZ": "{tz}"},
+   note="The admin password is under Environment (LISTMONK_ADMIN_PASSWORD).")
+_t("directus", name="Directus", category="Developer tools", image="directus/directus:11", port=8055, web=True, memory=768,
+   description="Instant API and admin panel for your content.", health_path="/server/health",
+   volumes=[{"name": "database", "path": "/directus/database"}, {"name": "uploads", "path": "/directus/uploads"}],
+   env={"DB_CLIENT": "sqlite3", "DB_FILENAME": "/directus/database/data.db", "SECRET": "{gen}", "PUBLIC_URL": "{url}",
+        "ADMIN_EMAIL": "admin@example.com", "ADMIN_PASSWORD": "{gen}"},
+   note="Sign in as admin@example.com with ADMIN_PASSWORD from Environment, then change both.")
+_t("grafana", name="Grafana", category="Monitoring", image="grafana/grafana:latest", port=3000, web=True, memory=384,
+   description="Dashboards and alerts for metrics and logs.", volumes=[{"name": "data", "path": "/var/lib/grafana"}],
+   health_path="/api/health", env={"GF_SERVER_ROOT_URL": "{url}", "GF_SECURITY_ADMIN_PASSWORD": "{gen}", "GF_ANALYTICS_REPORTING_ENABLED": "false"},
+   note="Sign in as admin with GF_SECURITY_ADMIN_PASSWORD from Environment.")
+_t("nextcloud", name="Nextcloud", category="Productivity", image="nextcloud:apache", port=80, web=True, memory=1024,
+   description="Your own Google Drive: files, calendar and contacts, with its own MariaDB.",
+   volumes=[{"name": "html", "path": "/var/www/html"}], requires=[{"template": "mariadb", "suffix": "db"}],
+   env={"MYSQL_HOST": "{dep:db:host}", "MYSQL_DATABASE": "{dep:db:MARIADB_DATABASE}", "MYSQL_USER": "{dep:db:MARIADB_USER}",
+        "MYSQL_PASSWORD": "{dep:db:MARIADB_PASSWORD}", "NEXTCLOUD_TRUSTED_DOMAINS": "{host_public}", "OVERWRITEPROTOCOL": "https",
+        "TRUSTED_PROXIES": "172.16.0.0/12"})
 
 TEMPLATES = T
 

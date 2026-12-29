@@ -43,11 +43,24 @@ Goal (Aadi, Dec 22, 2026): his own product in the Coolify space, newer and AI-fi
 - Services card for Compose apps: each service's state, its logs, restart one service (checked on real Docker)
 - Preview: compose demo app crm-stack, Compose detection on the New app page, Urdu switch; 52 tests pass
 
+## Done in v0.6.0 and v0.7.0 (Dec 28, on the weekly credit)
+- Compose rollback rebuilds the saved commit; apps whose old image was cleaned up do the same
+- Email alerts (SMTP, STARTTLS or SSL); "app answers with errors" alerts after 3 failed HTTP checks; Compose apps no longer flagged as down
+- Builders for PHP/Laravel, Ruby/Rails/Rack, Rust, Java (Maven, Gradle, Spring Boot) and .NET (rdeploy/builders.py)
+- Move an app to another server (Settings tab): the new copy must answer before the old one stops; a failed move leaves the app where it was
+- Ask Ship (Overview): questions about your apps and servers, answered by DeepSeek from live data, read only; simple answers without a key
+- QR code for two-step sign-in (drawn on the server with segno)
+- Six more one-click apps: Ghost, Umami, listmonk, Directus, Grafana, Nextcloud (22 in all). Grafana and Umami installed on real Docker
+- Fixed: a failed first install now shows as Failed (was stuck on Building); installs refuse to reuse an old database volume whose password no longer matches
+- Not tried for real: sending email through a real mail server, moving between two real VPS, Ruby/Rust/Java/.NET builds (need package downloads)
+
 ## Resume here
+0. Next ideas: data apps move with their volumes, uptime history page, per-app cost estimate, more one-click apps (Plausible, Supabase, Mattermost)
 1. Translate the remaining long help sentences to Urdu; Urdu on sign-in pages
-2. Compose: rollback by saved commit (per-service state, logs and restart are done: Services card on the Deploys tab)
-3. Move an app between servers; email alerts; error-rate alerts
-4. More builders (PHP, Ruby, Rust, Java), AI ops chat, QR for 2-step setup
+2. DONE Dec 28: Compose rollback rebuilds the saved commit (also used when an app's old image was cleaned up); real Docker checked
+3. DONE Dec 28: email alerts (SMTP with STARTTLS/SSL) and 'app answers with errors' alerts (3 failed HTTP checks in a row); Compose apps no longer reported as down. Still to do: move an app between servers
+4. DONE Dec 28: builders for PHP/Laravel, Ruby/Rails/Rack, Rust, Java (Maven, Gradle, Spring Boot) and .NET (rdeploy/builders.py; plain PHP checked on real Docker, the rest need network for their packages and were checked by tests only). AI ops chat and QR for 2-step setup DONE Dec 28 (see below)
+5. DONE Dec 28: move an app between servers (stateless apps; data apps move by backup + restore)
 
 ## Next rounds (older list; 1, 3 part, 5, 6 done)
 1. Preview deployments for pull requests (own subdomain per PR, removed on merge)

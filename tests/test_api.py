@@ -273,3 +273,68 @@ def test_urdu_files_served(client):
     for p in ("/assets/i18n.js", "/assets/fonts/noto-naskh-arabic-arabic-400-normal.woff2"):
         assert client.get(p).status_code == 200, p
     assert "/assets/i18n.js" in client.get("/").text
+
+
+def test_move_app_between_servers(client):
+    import time
+    setup_owner(client)
+    st = client.app_.state
+    from rdeploy.executor import LocalExecutor
+    sid2 = st.db.x("INSERT INTO servers(name,kind,host,port,\"user\",key_enc,status,created_at) VALUES('vps2','ssh','203.0.113.9',22,'root','x','online',0)")
+    st.engine._ex[sid2] = LocalExecutor(str(client.data_dir / "work2"))
+
+    def wait(dep):
+        for _ in range(100):
+            d = client.get(f"/api/deployments/{dep}").json()
+            if d["status"] not in ("queued", "building", "starting"):
+                return d
+            time.sleep(0.1)
+
+    r = client.post("/api/apps", json={"kind": "image", "name": "mover", "image": "nginx:1.27-alpine", "port": 80})
+    a = r.json()
+    assert wait(a["deploy_id"])["status"] == "live"
+    assert client.post(f"/api/apps/{a['id']}/move", json={"server_id": st.db.one("SELECT server_id FROM apps WHERE id=?", a["id"])["server_id"]}).status_code == 409
+    r = client.post(f"/api/apps/{a['id']}/move", json={"server_id": sid2})
+    assert r.status_code == 200, r.text
+    d = wait(r.json()["deploy_id"])
+    assert d["status"] == "live", d
+    row = st.db.one("SELECT server_id, build FROM apps WHERE id=?", a["id"])
+    assert row["server_id"] == sid2 and "moved_from" not in row["build"]
+    assert any(x["action"] == "app.moved" for x in client.get("/api/audit").json())
+    st.db.x("UPDATE servers SET status='docker-missing' WHERE kind='local'")
+    assert client.post(f"/api/apps/{a['id']}/move", json={"server_id": 1}).status_code in (400, 409)
+
+
+def test_ai_ask_about_servers(client):
+    setup_owner(client)
+    assert client.post("/api/ai/ask", json={"question": ""}).status_code == 400
+    r = client.post("/api/ai/ask", json={"question": "what is failing?"})
+    assert r.status_code == 200 and r.json()["source"] == "rules" and "Nothing is failing" in r.json()["answer"]
+    st = client.app_.state
+    sid = st.db.one("SELECT id FROM servers WHERE kind='local'")["id"]
+    aid = st.db.x("INSERT INTO apps(project_id,server_id,name,kind,source,status,created_at,updated_at) VALUES(1,?,'billing','git','{}','failed',0,0)", sid)
+    st.db.x("INSERT INTO deployments(app_id,status,trigger,created_at,error) VALUES(?,'failed','manual',0,'The app stopped right after starting (exit code 1).')", aid)
+    r = client.post("/api/ai/ask", json={"question": "anything broken?"}).json()
+    assert r["apps"] == ["billing"] and "exit code 1" in r["answer"]
+
+
+def test_ai_ask_with_model_keeps_to_real_apps(client):
+    setup_owner(client)
+    st = client.app_.state
+    st.settings.llm_provider = "mock"
+    r = client.post("/api/ai/ask", json={"question": "why did billing fail?"}).json()
+    assert r["source"] == "ai" and r["apps"] == []  # names the model made up are dropped
+
+
+def test_2fa_setup_has_qr(client):
+    setup_owner(client)
+    r = client.post("/api/2fa/start").json()
+    assert r["uri"].startswith("otpauth://totp/") and r["qr_svg"].startswith("<svg") and "<script" not in r["qr_svg"]
+
+
+def test_install_refuses_old_database_volume(client, monkeypatch):
+    setup_owner(client)
+    monkeypatch.setenv("FAKE_VOLUMES_EXIST", "1")
+    r = client.post("/api/catalog/umami", json={"name": "stats"})
+    assert r.status_code == 400 and "rd-stats-db-data" in r.json()["error"] and "different password" in r.json()["error"]
+    assert not [a for a in client.get("/api/apps").json() if a["name"].startswith("stats")]

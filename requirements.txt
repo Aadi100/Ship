@@ -3,3 +3,4 @@ uvicorn[standard]>=0.29
 cryptography>=42
 pyyaml>=6
 psycopg[binary]>=3.2
+segno>=1.6

@@ -40,7 +40,7 @@
       "Compose file": "Compose فائل", "Deploy automatically on every push": "ہر push پر خود بخود ڈیپلائے کریں",
       "Preview site for every pull request": "ہر pull request کے لیے پیش نظارہ سائٹ", "Give previews this app's variables": "پیش نظارہ سائٹس کو اس ایپ کے متغیرات دیں",
       "Push to deploy": "Push پر ڈیپلائے", "Payload URL": "Payload URL", "Private repository": "نجی ریپوزیٹری", "Connect a database": "ڈیٹا بیس جوڑیں",
-      "Custom Dockerfile": "اپنی Dockerfile", "Storage": "اسٹوریج", "Delete app": "ایپ حذف کریں",
+      "Custom Dockerfile": "اپنی Dockerfile", "Storage": "اسٹوریج", "Delete app": "ایپ حذف کریں", "Move to another server": "دوسرے سرور پر منتقل کریں", "Move": "منتقل کریں", "Pick a server": "سرور چنیں",
       "The port the app listens on inside its container.": "کنٹینر کے اندر ایپ جس پورٹ پر سنتی ہے۔", "0 = no limit.": "0 = کوئی حد نہیں۔",
       "Blank: any answer counts as healthy.": "خالی: کوئی بھی جواب صحت مند سمجھا جائے گا۔",
       // servers
@@ -53,7 +53,7 @@
       "Nothing to back up": "بیک اپ کے لیے کچھ نہیں", "Off-server backups": "سرور سے باہر بیک اپ", "Copy backups off this server": "بیک اپ اس سرور سے باہر کاپی کریں",
       "Storage address": "اسٹوریج کا پتا", "Bucket": "Bucket", "Region": "علاقہ", "Folder in the bucket": "Bucket میں فولڈر", "Access key": "رسائی کی کی", "Secret key": "خفیہ کی",
       // settings, team, alerts, agents
-      "Alerts": "الرٹس", "Team": "ٹیم", "AI agents": "AI ایجنٹس", "Base domain for new apps": "نئی ایپس کا بنیادی ڈومین", "Dashboard domain": "ڈیش بورڈ کا ڈومین",
+      "Alerts": "الرٹس", "Mail server": "میل سرور", "Send to": "کس کو بھیجیں", "Sign-in user": "سائن اِن یوزر", "From address": "بھیجنے والا پتا", "Team": "ٹیم", "AI agents": "AI ایجنٹس", "Base domain for new apps": "نئی ایپس کا بنیادی ڈومین", "Dashboard domain": "ڈیش بورڈ کا ڈومین",
       "Provider": "فراہم کنندہ", "Model": "ماڈل", "Bot token": "بوٹ ٹوکن", "Chat id": "چیٹ آئی ڈی", "Your number": "آپ کا نمبر", "Instance": "انسٹینس", "API key": "API کی",
       "Evolution API address": "Evolution API کا پتا", "Role": "کردار", "Viewer": "دیکھنے والا", "Developer": "ڈیولپر", "Admin": "ایڈمن", "Owner": "مالک",
       "Access": "رسائی", "Last used": "آخری استعمال", "Never": "کبھی نہیں", "Expires": "میعاد", "No keys yet.": "ابھی کوئی کی نہیں۔",
@@ -73,7 +73,7 @@
       "Backup made": "بیک اپ بن گیا", "Schedule saved": "شیڈول محفوظ ہو گیا", "Alerts saved": "الرٹس محفوظ ہو گئے", "Token saved": "ٹوکن محفوظ ہو گیا",
       "Paste the repository address first.": "پہلے ریپوزیٹری کا پتا پیسٹ کریں۔", "Describe what you want to deploy.": "بتائیں آپ کیا ڈیپلائے کرنا چاہتے ہیں۔",
       "Switch light or dark": "روشن یا تاریک", "Menu": "مینو", "Add a DeepSeek key": "DeepSeek کی شامل کریں",
-      "Preview with sample data": "نمونہ ڈیٹا کے ساتھ پیش نظارہ", "Deploy latest": "تازہ ترین ڈیپلائے کریں",
+      "Preview with sample data": "نمونہ ڈیٹا کے ساتھ پیش نظارہ", "Deploy latest": "تازہ ترین ڈیپلائے کریں", "Ask": "پوچھیں",
       "Deploys this week": "اس ہفتے کے ڈیپلائے", "Failing": "ناکام ہو رہی ہیں", "Security score": "سیکیورٹی اسکور", "See what to fix": "دیکھیں کیا ٹھیک کرنا ہے",
       "Open one to ask the AI": "AI سے پوچھنے کے لیے کھولیں", "All good": "سب ٹھیک ہے", "Strong": "مضبوط", "All apps": "تمام ایپس", "Manage": "سنبھالیں",
       "This server": "یہی سرور", "The server Ship runs on": "وہ سرور جس پر Ship چلتا ہے", "Private": "نجی", "never": "کبھی نہیں",

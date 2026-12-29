@@ -181,6 +181,7 @@
         <div class="card stat"><div class="k">${I("rocket", "sm")} Deploys this week</div><div class="v">${dTotal}</div><div class="s">${dTotal ? Math.round(100 * dOk / dTotal) + "% went live" : "No deploys yet"}</div></div>
         <div class="card stat"><div class="k">${I("alert", "sm")} Failing</div><div class="v" style="color:${failed ? "var(--danger)" : "inherit"}">${failed}</div><div class="s">${failed ? "Open one to ask the AI" : "All good"}</div></div>
         <a class="card stat hover" href="#/security"><div class="k">${I("shield", "sm")} Security score</div><div class="v">${sc}<span class="muted" style="font-size:16px">/100</span></div><div class="s">${sc >= 90 ? "Strong" : "See what to fix"}</div></a></div>
+      <form class="ai-card" id="askf" style="margin-bottom:var(--s-5)"><div class="row"><span class="tile">${I("sparkle")}</span><input class="input grow" id="askq" placeholder="Ask about your apps and servers, like: what is failing, or what uses the most memory?" autocomplete="off" maxlength="500"><button class="btn ai" id="askb">${I("sparkle")} Ask</button></div><div id="askout"></div></form>
       <div class="grid split2">
         <div class="card"><div class="card-h"><h2 class="grow">Recent deploys</h2><a href="#/apps" class="btn ghost sm">All apps ${I("chevron", "sm")}</a></div>
           <div class="list">${o.recent.length ? o.recent.map((d) => `<a class="li" href="#/apps/${d.app_id}/deploys/${d.id}"><span class="tile ${d.status === "failed" ? "r" : d.status === "live" ? "g" : ""}">${I(d.status === "failed" ? "alert" : "rocket")}</span>
@@ -189,6 +190,14 @@
             `<div class="empty"><div class="ico">${I("rocket", "lg")}</div><h3>Nothing deployed yet</h3><p>Connect a Git repository or pick a one-click app.</p></div>`}</div></div>
         <div class="card"><div class="card-h"><h2 class="grow">Servers</h2><a href="#/servers" class="btn ghost sm">Manage ${I("chevron", "sm")}</a></div>
           <div class="list" id="srvmini">${o.servers.map(serverMini).join("")}</div></div></div>`;
+    $("#askf").onsubmit = async (e) => {
+      e.preventDefault(); const q = $("#askq").value.trim(); if (!q) return; const b = $("#askb"); busy(b, true, "Thinking");
+      try { const r = await post("/api/ai/ask", { question: q });
+        const links = (r.apps || []).map((n) => { const ap = apps.find((x) => x.name === n); return ap ? `<a class="tag" href="#/apps/${ap.id}">${esc(n)}</a>` : ""; }).join(" ");
+        $("#askout").innerHTML = `<div class="callout" style="margin-top:12px">${I(r.source === "ai" ? "sparkle" : "info")}<div><div>${esc(r.answer)}</div>${links ? `<div class="row wrap" style="gap:6px;margin-top:8px">${links}</div>` : ""}<small class="muted">${r.source === "ai" ? "Answered by DeepSeek from your live data. It can't change anything." : "Simple answer from your live data. Add a DeepSeek key for full answers."}</small></div></div>`;
+      } catch (err) { fail(err); }
+      busy(b, false);
+    };
     Promise.all(o.servers.filter((s) => s.status !== "waiting-for-key").map((s) => get(`/api/servers/${s.id}/health`).catch(() => null)))
       .then(() => get("/api/servers")).then((sv) => { const el = $("#srvmini"); if (el) el.innerHTML = sv.map(serverMini).join(""); }).catch(() => {});
   }
@@ -372,7 +381,7 @@
     el.innerHTML = (isCompose ? `<div class="card" id="svcs" style="margin-bottom:var(--s-5)"><div class="card-h"><h2 class="grow">Services</h2><span class="muted" style="font-size:12px">Docker Compose</span></div><div class="card-b soft">Loading...</div></div>` : "") + `<div class="grid split"><div class="card list" id="deplist">${deps.map((d) => `<div class="dep ${d.id === selId ? "sel" : ""}" data-id="${d.id}">
         <span class="tile ${d.status === "failed" ? "r" : d.status === "live" ? "g" : ""}" style="width:32px;height:32px">${I(d.status === "failed" ? "alert" : d.trigger === "rollback" ? "undo" : d.trigger === "webhook" ? "webhook" : "rocket", "sm")}</span>
         <div style="min-width:0"><div class="row" style="gap:6px"><b style="font-size:13px">#${d.id}</b>${pill(d.status)}</div><div class="m ellipsis">${esc(d.commit_msg || d.trigger)}</div><div class="m">${ago(d.created_at)}${d.finished_at ? " · " + dur(d.started_at, d.finished_at) : ""}</div></div>
-        ${can("developer") && (d.status === "replaced" || (d.status === "live" && d.id !== a.current_deploy)) && d.image ? `<button class="btn ghost sm" data-rb="${d.id}" title="Restore this version">${I("undo", "sm")}</button>` : "<span></span>"}</div>`).join("")}</div><div id="depview"></div></div>`;
+        ${can("developer") && (d.status === "replaced" || (d.status === "live" && d.id !== a.current_deploy)) && (d.image || d.commit) ? `<button class="btn ghost sm" data-rb="${d.id}" title="Restore this version">${I("undo", "sm")}</button>` : "<span></span>"}</div>`).join("")}</div><div id="depview"></div></div>`;
     if (isCompose) loadServices(a);
     $$("#deplist .dep").forEach((r) => (r.onclick = (e) => { if (e.target.closest("[data-rb]")) return; location.hash = `#/apps/${a.id}/deploys/${r.dataset.id}`; }));
     $$("[data-rb]").forEach((b) => (b.onclick = async () => {
@@ -585,6 +594,8 @@
         ${a.kind === "git" ? `<div class="card"><div class="card-h"><h2 class="grow">Custom Dockerfile</h2></div><div class="card-b"><p class="soft" style="margin-top:0">Leave empty to let Ship detect the stack. The AI fills this when you apply its fix.</p>
           <textarea class="input mono" id="dfo" rows="8" placeholder="FROM node:22-alpine&#10;...">${esc((a.build && a.build.dockerfile_override) || "")}</textarea><div class="row" style="margin-top:10px"><button class="btn right" id="dfsave">Save Dockerfile</button></div></div></div>` : ""}
         ${a.kind === "service" ? `<div class="card"><div class="card-h"><h2>Storage</h2></div><div class="card-b">${(a.volumes || []).map((v) => `<div class="row"><span class="tag">${I("db", "sm")}rd-${esc(a.name)}-${esc(v.name)}</span><span class="mono soft">${esc(v.path)}</span></div>`).join("") || "No volumes."}<p class="muted" style="font-size:12px;margin-bottom:0">Data lives in these volumes and survives redeploys.</p></div></div>` : ""}
+        ${can("admin") && a.kind !== "service" ? `<div class="card"><div class="card-h"><h2 class="grow">Move to another server</h2>${I("server")}</div><div class="card-b"><p class="soft" style="margin-top:0">The new server builds and starts the app first. The copy here stops only once the new one answers. Then point the domain's DNS at the new server.</p>
+          <div class="row"><select class="input grow" id="mvsel"><option value="">Pick a server</option></select><button class="btn" id="mvgo">${I("rocket")} Move</button></div></div></div>` : ""}
         ${can("admin") ? `<div class="card" style="border-color:color-mix(in srgb,var(--danger) 30%,var(--border))"><div class="card-h"><h2 class="grow">Delete app</h2></div><div class="card-b"><p class="soft" style="margin-top:0">Stops and removes the app, its images and its domains. ${a.kind === "service" ? "Volumes are kept, so data isn't lost by accident." : ""}</p><button class="btn danger" id="delapp">${I("trash")} Delete ${esc(a.name)}</button></div></div>` : ""}
       </div></div>`;
     $("#sf").onsubmit = async (e) => {
@@ -599,6 +610,15 @@
     const tf = $("#tf"); if (tf) tf.onsubmit = async (e) => { e.preventDefault(); try { await patch(`/api/apps/${a.id}`, { git_token: new FormData(tf).get("git_token") }); toast("Token saved"); route(); } catch (err) { fail(err); } };
     const lk = $("#link"); if (lk) lk.onclick = async () => { try { const r = await post(`/api/apps/${a.id}/link/${$("#dbsel").value}`); toast(r.note); } catch (e) { fail(e); } };
     const dfs = $("#dfsave"); if (dfs) dfs.onclick = async () => { try { await patch(`/api/apps/${a.id}`, { dockerfile_override: $("#dfo").value }); toast("Saved. Deploy to use it."); } catch (e) { fail(e); } };
+    const mv = $("#mvsel");
+    if (mv) {
+      get("/api/servers").then((ss) => { mv.innerHTML = `<option value="">Pick a server</option>` + ss.filter((s) => s.id !== a.server_id).map((s) => `<option value="${s.id}" ${s.status !== "online" ? "disabled" : ""}>${esc(s.name)}${s.status !== "online" ? " (not online)" : ""}</option>`).join(""); }).catch(() => {});
+      $("#mvgo").onclick = async () => {
+        if (!mv.value) return toast("Pick a server first.", true);
+        if (!(await confirmBox(`Move ${a.name}?`, "The app is built on the new server. The copy here keeps running until the new one answers.", "Move"))) return;
+        try { const r = await post(`/api/apps/${a.id}/move`, { server_id: +mv.value }); toast("Move started"); location.hash = `#/apps/${a.id}/deploys/${r.deploy_id}`; } catch (e) { fail(e); }
+      };
+    }
     const da = $("#delapp"); if (da) da.onclick = async () => { if (!(await confirmBox(`Delete ${a.name}?`, "This can't be undone. The app goes offline now.", "Delete", true))) return; try { await del(`/api/apps/${a.id}`); toast("Deleted"); location.hash = "#/apps"; } catch (e) { fail(e); } };
   }
 
@@ -706,7 +726,7 @@
     const page = shell("#/settings", loading());
     let st, users, nt, ak, os;
     try { [st, users, nt, ak, os] = await Promise.all([get("/api/settings"), get("/api/users"), get("/api/settings/notify"), get("/api/agent-keys"), get("/api/settings/offsite")]); } catch (e) { return fail(e); }
-    const nc = nt.config, tg = nc.telegram || {}, wa = nc.whatsapp || {}, wh = nc.webhook || {};
+    const nc = nt.config, tg = nc.telegram || {}, wa = nc.whatsapp || {}, wh = nc.webhook || {}, em = nc.email || {};
     const sw = (name, on, label) => `<label class="row" style="margin-bottom:var(--s-3)"><span class="switch"><input type="checkbox" name="${name}" ${on ? "checked" : ""}><i></i></span><b>${label}</b></label>`;
     page.innerHTML = head("Settings", "Domains, AI and your team.") + `<div class="grid g2" style="align-items:start">
       <form class="card" id="gs"><div class="card-h"><h2>Domains</h2></div><div class="card-b">
@@ -717,7 +737,14 @@
         <dl class="kv"><dt>Provider</dt><dd>${esc(st.ai.provider === "deepseek" ? "DeepSeek" : st.ai.provider === "none" ? "Not set up" : st.ai.provider)}</dd><dt>Model</dt><dd>${esc(st.ai.model || "–")}</dd><dt>Last 30 days</dt><dd>${st.ai_spend.calls_30d} requests, about $${st.ai_spend.usd_30d.toFixed(3)}</dd></dl>
         ${st.ai.ready ? "" : `<div class="callout" style="margin-top:14px">${I("info")}<span>Add <code>DEEPSEEK_API_KEY=...</code> to the <code>.env</code> file in the data folder and restart. The key never appears in the dashboard.</span></div>`}</div></div>
       <form class="card" id="al" style="grid-column:1/-1" autocomplete="off"><div class="card-h"><h2 class="grow">Alerts</h2>${I("bolt")}</div><div class="card-b">
-        <p class="soft" style="margin-top:0">Get a message when a deploy fails, an app goes down or a disk fills up.</p>
+        <p class="soft" style="margin-top:0">Get a message when a deploy fails, an app goes down or answers with errors, or a disk fills up.</p>
+        <div style="margin-bottom:var(--s-4)">${sw("em_on", em.enabled, "Email")}<div class="grid g3">
+          <label class="field"><span>Mail server</span><input class="input" name="em_host" value="${esc(em.host || "")}" placeholder="smtp.gmail.com"></label>
+          <label class="field"><span>Port</span><input class="input" type="number" name="em_port" value="${esc(em.port || 587)}"><small>587 for most providers, 465 for some.</small></label>
+          <label class="field"><span>Send to</span><input class="input" name="em_to" value="${esc((em.to || []).join(", "))}" placeholder="you@example.com"></label></div>
+          <div class="grid g3"><label class="field"><span>Sign-in user</span><input class="input" name="em_user" value="${esc(em.user || "")}" placeholder="you@gmail.com"></label>
+          <label class="field"><span>Password</span><input class="input" type="password" name="em_pw" placeholder="${em.has_secret ? "Saved. Paste a new one to replace it." : "For Gmail, an app password"}"></label>
+          <label class="field"><span>From address</span><input class="input" name="em_from" value="${esc(em.from_addr || "")}" placeholder="Same as the user"></label></div></div>
         <div class="grid g3">
           <div>${sw("wa_on", wa.enabled, "WhatsApp")}<label class="field"><span>Evolution API address</span><input class="input" name="wa_base" value="${esc(wa.base_url || "")}" placeholder="https://wa.example.com or http://rd-evolution-api:8080"></label>
             <div class="grid g2"><label class="field"><span>Instance</span><input class="input" name="wa_inst" value="${esc(wa.instance || "")}"></label><label class="field"><span>Your number</span><input class="input" name="wa_num" value="${esc(wa.number || "")}" placeholder="923001234567"></label></div>
@@ -751,7 +778,8 @@
       const body = { events: f.getAll("ev"),
         whatsapp: { enabled: !!f.get("wa_on"), base_url: f.get("wa_base"), instance: f.get("wa_inst"), number: f.get("wa_num"), api_key: f.get("wa_key") },
         telegram: { enabled: !!f.get("tg_on"), bot_token: f.get("tg_tok"), chat_id: f.get("tg_chat") },
-        webhook: { enabled: !!f.get("wh_on"), url: f.get("wh_url"), secret: f.get("wh_sec") } };
+        webhook: { enabled: !!f.get("wh_on"), url: f.get("wh_url"), secret: f.get("wh_sec") },
+        email: { enabled: !!f.get("em_on"), host: f.get("em_host"), port: +f.get("em_port") || 587, to: f.get("em_to"), user: f.get("em_user"), password: f.get("em_pw"), from_addr: f.get("em_from") } };
       try { await put("/api/settings/notify", body); toast("Alerts saved"); route(); } catch (err) { fail(err); }
     };
     $("#osf").onsubmit = async (e) => { e.preventDefault(); const b = $("#osf button.primary"); busy(b, true, "Testing");
@@ -799,7 +827,7 @@
     if (on) on.onclick = async () => {
       try {
         const r = await post("/api/2fa/start");
-        $("#tfa").innerHTML = `<p class="soft" style="margin-top:0">In your authenticator app, add an account with this setup key (choose "enter a setup key"):</p><div class="copybox"><span id="sk">${esc(r.secret.replace(/(.{4})/g, "$1 ").trim())}</span><button class="btn ghost icon sm" id="cpk">${I("copy", "sm")}</button></div>
+        $("#tfa").innerHTML = (r.qr_svg && /^<svg[^>]*>[\s\S]*<\/svg>$/.test(r.qr_svg.trim()) && !/<script|on\w+=/i.test(r.qr_svg) ? `<p class="soft" style="margin-top:0">Scan this with Google Authenticator, Microsoft Authenticator or 1Password:</p><div style="display:inline-block;padding:8px;background:#fff;border-radius:12px;border:1px solid var(--border)">${r.qr_svg}</div><p class="soft">Or type the setup key:</p>` : `<p class="soft" style="margin-top:0">In your authenticator app, add an account with this setup key (choose "enter a setup key"):</p>`) + `<div class="copybox"><span id="sk">${esc(r.secret.replace(/(.{4})/g, "$1 ").trim())}</span><button class="btn ghost icon sm" id="cpk">${I("copy", "sm")}</button></div>
           <form id="en" class="row" style="margin-top:14px"><input class="input grow mono" name="code" placeholder="6-digit code" inputmode="numeric" maxlength="7" required><button class="btn primary">Confirm</button></form>`;
         $("#cpk").onclick = () => copy(r.secret);
         $("#en").onsubmit = async (e) => { e.preventDefault(); try { await post("/api/2fa/enable", { code: new FormData(e.target).get("code") }); toast("Two-step sign-in is on"); S.me.totp_on = true; route(); } catch (err) { fail(err); } };

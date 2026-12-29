@@ -212,7 +212,14 @@ def create_app(settings: config.Settings | None = None) -> FastAPI:
     def tfa_start(sess=Depends(need())):
         secret = security.totp_new_secret()
         db.x("UPDATE users SET totp_secret=?, totp_on=0 WHERE id=?", box.enc(secret), sess["user_id"])
-        return {"secret": secret, "uri": security.totp_uri(secret, sess["email"])}
+        uri = security.totp_uri(secret, sess["email"])
+        qr = None
+        try:
+            import segno  # draws the QR code here, so the secret never goes to an outside service
+            qr = segno.make(uri, error="m").svg_inline(scale=5, border=2, dark="#111111", light="#ffffff")
+        except Exception:  # noqa: BLE001
+            qr = None
+        return {"secret": secret, "uri": uri, "qr_svg": qr}
 
     @app.post("/api/2fa/enable")
     async def tfa_enable(req: Request, sess=Depends(need())):
@@ -566,6 +573,18 @@ def create_app(settings: config.Settings | None = None) -> FastAPI:
         db.audit(sess["user_id"], "deploy.start", a["name"], f"#{dep}", ip_of(req))
         return {"deploy_id": dep}
 
+    @app.post("/api/apps/{aid}/move")
+    async def move_app(aid: int, req: Request, sess=Depends(need("admin"))):
+        a = app_row(aid)
+        b = await req.json()
+        try:
+            sid = int(b.get("server_id"))
+        except (TypeError, ValueError):
+            raise security.Invalid("Pick a server.") from None
+        dep = eng.move(a, sid, sess["user_id"])
+        db.audit(sess["user_id"], "app.move", a["name"], f"to server {sid}", ip_of(req))
+        return {"deploy_id": dep}
+
     @app.post("/api/apps/{aid}/rollback/{dep_id}")
     def rollback(aid: int, dep_id: int, req: Request, sess=Depends(need("developer"))):
         a = app_row(aid)
@@ -789,6 +808,14 @@ def create_app(settings: config.Settings | None = None) -> FastAPI:
                 raise security.Invalid(f"Something called {sp['name']} already exists. Pick another name.")
             if sp["domain"] and db.one("SELECT 1 FROM domains WHERE host=?", sp["domain"]):
                 raise security.Invalid(f"{sp['domain']} is already used by another app.")
+        # a database volume left by an earlier install keeps its old password, so the new app couldn't sign in to it
+        ex_ = eng.executor(sid)
+        left = [f"rd-{sp['name']}-{v['name']}" for sp in specs if catalog.T[sp["template"]].get("database") for v in sp["volumes"]
+                if ex_.run([eng.docker, "volume", "inspect", f"rd-{sp['name']}-{v['name']}"], timeout=30).ok]
+        if left:
+            raise security.Invalid("Data from an earlier install with this name is still on the server (" + ", ".join(left) +
+                                   "), and it has a different password. Pick another name, or restore that data's backup, or remove it "
+                                   "with: docker volume rm " + " ".join(left))
         ids = []
         now = time.time()
         for sp in specs:
@@ -937,6 +964,40 @@ def create_app(settings: config.Settings | None = None) -> FastAPI:
         db.audit(sess["user_id"], "ai.apply", a["name"], ",".join(changed), ip_of(req))
         dep = eng.queue(aid, "ai fix", sess["user_id"]) if b.get("redeploy", True) else None
         return {"changed": changed, "deploy_id": dep}
+
+    def ops_facts() -> dict:
+        since = time.time() - 86400
+        apps_ = []
+        for a in db.q("SELECT a.*, s.name server FROM apps a LEFT JOIN servers s ON s.id=a.server_id ORDER BY a.name"):
+            last = db.one("SELECT status, error, trigger, created_at FROM deployments WHERE app_id=? ORDER BY id DESC LIMIT 1", a["id"])
+            m = db.one("SELECT AVG(cpu) cpu, MAX(mem_mb) mem, MAX(mem_limit_mb) lim FROM metrics WHERE app_id=? AND ts>?", a["id"], since)
+            apps_.append({"name": a["name"], "kind": a["kind"], "status": a["status"], "server": a["server"],
+                          "domains": [d["host"] for d in db.q("SELECT host FROM domains WHERE app_id=?", a["id"])],
+                          "last_deploy": last["status"] if last else None,
+                          "last_error": security.redact((last or {}).get("error") or "")[:300] or None,
+                          "last_deploy_hours_ago": round((time.time() - last["created_at"]) / 3600, 1) if last else None,
+                          "cpu": round(m["cpu"] or 0, 1) if m else 0, "mem_mb": round(m["mem"] or 0) if m else 0,
+                          "mem_limit_mb": round(m["lim"] or 0) if m else 0})
+        servers_ = []
+        for srv in db.q("SELECT * FROM servers"):
+            i = jload(srv.get("info"), {}) or {}
+            servers_.append({"name": srv["name"], "status": srv["status"], "os": i.get("os"), "cpus": i.get("cpus"),
+                             "mem_pct": round(100 * i["mem_used"] / i["mem_total"]) if i.get("mem_total") else None,
+                             "disk_pct": round(100 * i["disk_used"] / i["disk_total"]) if i.get("disk_total") else None})
+        fails = db.q("SELECT a.name, d.error, d.created_at FROM deployments d JOIN apps a ON a.id=d.app_id "
+                     "WHERE d.status='failed' AND d.created_at>? ORDER BY d.id DESC LIMIT 10", time.time() - 7 * 86400)
+        return {"apps": apps_, "servers": servers_,
+                "failed_deploys_7d": [{"app": f["name"], "error": security.redact(f["error"] or "")[:200]} for f in fails]}
+
+    @app.post("/api/ai/ask")
+    async def ai_ask(req: Request, sess=Depends(need())):
+        b = await req.json()
+        try:
+            out = brain.ops_answer(str(b.get("question") or ""), ops_facts())
+        except ai.AIError as e:
+            raise security.Invalid(str(e)) from None
+        db.audit(sess["user_id"], "ai.ask", "", str(b.get("question") or "")[:120], ip_of(req))
+        return out
 
     @app.get("/api/detect")
     def detect_preview(repo: str, branch: str = "main", subdir: str = "", sess=Depends(need("developer"))):
